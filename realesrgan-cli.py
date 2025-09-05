@@ -43,6 +43,7 @@ class Config:
         self.overwrite_original = False
         self.recursive = True
         self.tta_mode = False
+        self.tile_size = 0  # 0表示自动，>=32为手动设置
         self.load_config()
     
     def load_config(self):
@@ -68,7 +69,8 @@ class Config:
                 'max_workers': self.max_workers,
                 'overwrite_original': self.overwrite_original,
                 'recursive': self.recursive,
-                'tta_mode': self.tta_mode
+                'tta_mode': self.tta_mode,
+                'tile_size': self.tile_size
             }
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
@@ -155,7 +157,7 @@ class RealESRGANCLI:
             return str(parent / f"{stem}_enhanced.{output_format}")
     
     def process_single_image(self, input_path: str, output_path: str, 
-                           model: str, scale: int, tta: bool = False) -> bool:
+                           model: str, scale: int, tta: bool = False, tile_size: int = 0) -> bool:
         """处理单张图像"""
         realesrgan_path = self.get_realesrgan_path()
         if not realesrgan_path:
@@ -170,6 +172,10 @@ class RealESRGANCLI:
             "-n", model,
             "-s", str(scale)
         ]
+        
+        # 添加tile-size参数（当tile_size > 0时）
+        if tile_size > 0:
+            command.extend(["-t", str(tile_size)])
         
         if tta:
             command.append("-x")
@@ -205,7 +211,7 @@ class RealESRGANCLI:
     def process_images_batch(self, images: List[str], output_dir: Optional[str] = None,
                            model: str = "realesr-animevideov3", scale: int = 4,
                            output_format: str = "png", overwrite: bool = False,
-                           tta: bool = False, max_workers: int = 4) -> Dict[str, Any]:
+                           tta: bool = False, max_workers: int = 4, tile_size: int = 0) -> Dict[str, Any]:
         """批量处理图像"""
         if not images:
             print("没有找到需要处理的图像文件")
@@ -218,6 +224,7 @@ class RealESRGANCLI:
         print(f"并发数: {max_workers}")
         print(f"覆盖原文件: {'是' if overwrite else '否'}")
         print(f"TTA模式: {'是' if tta else '否'}")
+        print(f"Tile大小: {'自动' if tile_size == 0 else str(tile_size)}")
         print("-" * 50)
         
         self.start_time = time.time()
@@ -234,7 +241,7 @@ class RealESRGANCLI:
                 )
                 future = executor.submit(
                     self.process_single_image, image_path, output_path, 
-                    model, scale, tta
+                    model, scale, tta, tile_size
                 )
                 future_to_image[future] = image_path
             
@@ -311,6 +318,8 @@ def main():
                        help='输出图像格式')
     parser.add_argument('-x', '--tta', action='store_true', 
                        help='启用TTA模式（提高质量但速度较慢）')
+    parser.add_argument('-t', '--tile-size', type=int, 
+                       help='Tile大小（>=32或0=自动，默认=0）用于处理大图像')
     
     # 并发参数
     parser.add_argument('-j', '--jobs', type=int, 
@@ -337,13 +346,14 @@ def main():
         print(f"  覆盖原文件: {cli.config.overwrite_original}")
         print(f"  递归搜索: {cli.config.recursive}")
         print(f"  TTA模式: {cli.config.tta_mode}")
+        print(f"  Tile大小: {'自动' if cli.config.tile_size == 0 else str(cli.config.tile_size)}")
         return
     
     if args.set_config:
         key, value = args.set_config
         if hasattr(cli.config, key):
             # 类型转换
-            if key in ['default_scale', 'max_workers']:
+            if key in ['default_scale', 'max_workers', 'tile_size']:
                 value = int(value)
             elif key in ['overwrite_original', 'recursive', 'tta_mode']:
                 value = value.lower() in ['true', '1', 'yes', 'on']
@@ -380,6 +390,7 @@ def main():
     recursive = args.recursive if args.recursive else cli.config.recursive
     overwrite = args.overwrite if args.overwrite else cli.config.overwrite_original
     tta = args.tta if args.tta else cli.config.tta_mode
+    tile_size = getattr(args, 'tile_size', None) or cli.config.tile_size
     
     # 处理输入路径
     input_path = Path(args.input)
@@ -411,7 +422,8 @@ def main():
         output_format=output_format,
         overwrite=overwrite,
         tta=tta,
-        max_workers=max_workers
+        max_workers=max_workers,
+        tile_size=tile_size
     )
     
     # 根据结果设置退出码
